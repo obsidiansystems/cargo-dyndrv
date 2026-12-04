@@ -117,7 +117,27 @@ fn add_metadata_env(
         meta.version.pre.as_str().to_owned().into(),
     );
 
-    // TODO: more of these
+    env.insert("CARGO_PKG_NAME".into(), meta.name.to_string().into());
+    env.insert("CARGO_PKG_AUTHORS".into(), meta.authors.join(":").into());
+    // cargo sets these to the empty string when the manifest leaves them out
+    let optional = [
+        ("CARGO_PKG_DESCRIPTION", meta.description.clone()),
+        ("CARGO_PKG_HOMEPAGE", meta.homepage.clone()),
+        ("CARGO_PKG_REPOSITORY", meta.repository.clone()),
+        ("CARGO_PKG_LICENSE", meta.license.clone()),
+        (
+            "CARGO_PKG_LICENSE_FILE",
+            meta.license_file.as_ref().map(|p| p.to_string()),
+        ),
+        (
+            "CARGO_PKG_RUST_VERSION",
+            meta.rust_version.as_ref().map(|v| v.to_string()),
+        ),
+        ("CARGO_PKG_README", meta.readme.as_ref().map(|p| p.to_string())),
+    ];
+    for (var, value) in optional {
+        env.insert(var.into(), value.unwrap_or_default().into());
+    }
 }
 
 fn extern_declaration(
@@ -246,13 +266,24 @@ async fn main() -> eyre::Result<()> {
         let mut path: bytes::BytesMut = tools.rustc.path_entry().into();
 
         let mut env = base_env.clone();
-        // TODO: more cargo env vars not from cargo metadata
         add_metadata_env(&mut env, unit_meta);
 
         env.insert(
             "CARGO_MANIFEST_DIR".into(),
             src_path.to_absolute_path(&store_dir).into_bytes(),
         );
+        env.insert("CARGO_MANIFEST_PATH".into(), {
+            let mut manifest = src_path.to_absolute_path(&store_dir);
+            manifest.push("Cargo.toml");
+            manifest.into_bytes()
+        });
+        env.insert(
+            "CARGO_CRATE_NAME".into(),
+            unit.target.name.replace("-", "_").into(),
+        );
+        if unit.target.kind.iter().any(|k| k == "bin") {
+            env.insert("CARGO_BIN_NAME".into(), unit.target.name.clone().into());
+        }
 
         let mut inputs = BTreeSet::from([
             SingleDerivedPath::Opaque(tools.rustc.store_path.clone()),
@@ -388,6 +419,23 @@ async fn main() -> eyre::Result<()> {
             }
 
             env.insert("OPT_LEVEL".into(), unit.profile.opt_level.clone().into());
+            // cargo only distinguishes the two built-in profiles here
+            let profile = if unit.profile.name == "dev" || unit.profile.name == "test" {
+                "debug"
+            } else {
+                "release"
+            };
+            env.insert("PROFILE".into(), profile.into());
+            env.insert(
+                "DEBUG".into(),
+                (unit.profile.debuginfo != 0).to_string().into(),
+            );
+            // a constant rather than the builder's core count, which would make
+            // the derivation differ between machines
+            env.insert("NUM_JOBS".into(), "1".into());
+            if let Some(links) = &unit_meta.links {
+                env.insert("CARGO_MANIFEST_LINKS".into(), links.clone().into());
+            }
             env.insert("PATH".into(), path.into());
             (
                 Derivation {
@@ -456,6 +504,12 @@ async fn main() -> eyre::Result<()> {
             add_long(&mut args, "crate-name", &unit.target.name.replace("-", "_"));
             add_long(&mut args, "edition", &unit.target.edition);
             add_long(&mut args, "crate-type", crate_type);
+
+            // like cargo, only local (path) packages report their lints; a newer
+            // rustc must not turn a dependency's warnings into errors
+            if !unit.pkg_id.starts_with("path+") {
+                add_long(&mut args, "cap-lints", &"allow");
+            }
 
             if unit.mode == CompileMode::Check {
                 add_long(&mut args, "emit", &"metadata");
