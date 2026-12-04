@@ -26,6 +26,7 @@ use crate::{
 };
 
 mod store;
+mod system_deps;
 mod tools;
 mod unit_graph;
 mod util;
@@ -55,6 +56,10 @@ struct ExternConfig {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub path: Vec<String>,
+    /// Build script output lines (`cargo::rustc-link-search=...`) added to
+    /// what the build script prints.
+    #[serde(default)]
+    pub output: Vec<String>,
 }
 
 fn order_units(
@@ -192,6 +197,8 @@ async fn main() -> eyre::Result<()> {
         }
     };
 
+    let pkg_config_map = system_deps::load_map()?;
+
     // Shelling out to `cargo` since the cargo crate does not provide what we need
     let sys_args: Vec<_> = std::env::args().collect();
 
@@ -200,7 +207,7 @@ async fn main() -> eyre::Result<()> {
     // The unit graph doesn't give us everything we want,
     // but the remainder can come from the packages in `cargo metadata`
     // The package ids match the unit graph, so we can index on them
-    let package_metadata: HashMap<_, _> = {
+    let (package_metadata, workspace_metadata): (HashMap<_, _>, _) = {
         let mut command = MetadataCommand::new();
         command.cargo_path(tools.cargo.real_path.clone());
         let mut idx = 1;
@@ -216,11 +223,14 @@ async fn main() -> eyre::Result<()> {
             idx += 1;
         }
         let metadata = command.exec()?;
-        metadata
-            .packages
-            .into_iter()
-            .map(|package| (package.id.repr.clone(), package))
-            .collect()
+        (
+            metadata
+                .packages
+                .into_iter()
+                .map(|package| (package.id.repr.clone(), package))
+                .collect(),
+            metadata.workspace_metadata,
+        )
     };
 
     if unit_graph.version != 1 {
@@ -395,6 +405,28 @@ async fn main() -> eyre::Result<()> {
                 script.into_bytes()
             });
 
+            // pkg-config modules from system-deps metadata; `extern` below can
+            // still override the variables set here
+            let modules = system_deps::modules(unit_meta, &workspace_metadata);
+            if !modules.is_empty() {
+                let pkg_config = tools.pkg_config.as_ref().ok_or_else(|| {
+                    eyre::eyre!("{} needs pkg-config, which was not found", unit.pkg_id)
+                })?;
+                inputs.insert(SingleDerivedPath::Opaque(pkg_config.store_path.clone()));
+                env.insert("PKG_CONFIG".into(), pkg_config.real_path.clone_bytes());
+                path.extend_from_slice(b":");
+                path.extend_from_slice(pkg_config.path_entry());
+
+                let dirs = system_deps::search_path(&pkg_config_map, &modules);
+                for dir in &dirs {
+                    let store_path = tools::containing_store_path(&store_dir, dir.as_ref())
+                        .ok_or_else(|| eyre::eyre!("{dir} is not in the Nix store"))?;
+                    inputs.insert(SingleDerivedPath::Opaque(store_path));
+                }
+                let joined: Vec<&str> = dirs.into_iter().collect();
+                env.insert("PKG_CONFIG_PATH".into(), joined.join(":").into());
+            }
+
             if let Some(extern_config) = all_extern_config.get(&unit.pkg_id) {
                 eprintln!("Handling external config for {}", unit.pkg_id);
                 for extra_input in &extern_config.inputs {
@@ -410,6 +442,13 @@ async fn main() -> eyre::Result<()> {
                 for item in &extern_config.path {
                     path.extend_from_slice(b":");
                     path.extend_from_slice(item.as_bytes());
+                }
+
+                if !extern_config.output.is_empty() {
+                    env.insert(
+                        "CARGO_DYNDRV_EXTRA_OUTPUT".into(),
+                        extern_config.output.join("\n").into(),
+                    );
                 }
             }
 
@@ -433,6 +472,10 @@ async fn main() -> eyre::Result<()> {
             // a constant rather than the builder's core count, which would make
             // the derivation differ between machines
             env.insert("NUM_JOBS".into(), "1".into());
+            inputs.insert(SingleDerivedPath::Opaque(tools.rustdoc.store_path.clone()));
+            env.insert("RUSTDOC".into(), tools.rustdoc.real_path.clone_bytes());
+            // cargo-dyndrv passes no RUSTFLAGS of its own
+            env.insert("CARGO_ENCODED_RUSTFLAGS".into(), "".into());
             if let Some(links) = &unit_meta.links {
                 env.insert("CARGO_MANIFEST_LINKS".into(), links.clone().into());
             }

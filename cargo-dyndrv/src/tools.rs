@@ -10,7 +10,7 @@ use harmonia_store_path::{StoreDir, StorePath};
 
 use crate::util::CloneBytes;
 
-fn containing_store_path(store_dir: &StoreDir, path: &Path) -> Option<StorePath> {
+pub fn containing_store_path(store_dir: &StoreDir, path: &Path) -> Option<StorePath> {
     let mut components = path.strip_prefix(store_dir.to_path()).ok()?.components();
 
     let std::path::Component::Normal(part) = components.next()? else {
@@ -61,6 +61,7 @@ impl Tool {
 
 pub struct Tools {
     pub rustc: Tool,
+    pub rustdoc: Tool,
     pub cargo: Tool,
     pub target_cc: Tool,
     pub host_cc: Tool,
@@ -70,6 +71,8 @@ pub struct Tools {
     pub build_wrap: Tool,
     pub target_env: Tool,
     pub ln: Tool,
+    // only needed by packages with system-deps metadata
+    pub pkg_config: Option<Tool>,
 }
 
 impl Tools {
@@ -83,6 +86,7 @@ impl Tools {
 
         Ok(Self {
             rustc: Tool::find(store_dir, "rustc", None)?,
+            rustdoc: Tool::find(store_dir, "rustdoc", None)?,
             cargo: Tool::find(store_dir, "cargo", None)?,
             target_cc: cc,
             host_cc,
@@ -92,6 +96,7 @@ impl Tools {
             build_wrap: Tool::find(store_dir, "build-wrap", option_env!("BUILD_WRAP"))?,
             target_env: Tool::find(store_dir, "target-env", option_env!("TARGET_ENV"))?,
             ln: Tool::find(store_dir, "ln", option_env!("LN"))?,
+            pkg_config: Tool::find(store_dir, "pkg-config", None).ok(),
         })
     }
 

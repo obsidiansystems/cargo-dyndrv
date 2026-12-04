@@ -55,10 +55,15 @@ fn main() -> ExitCode {
 
     let reader = BufReader::new(child.stdout.take().unwrap());
 
-    for line in reader.lines() {
-        // technically using a string here means we're limiting args,
-        // but cargo also forces args to be valid utf-8
-        let line = line.expect("Error reading line");
+    // lines the caller adds to the script's own, as if it had printed them,
+    // like cargo's build script overrides
+    let extra_output = std::env::var("CARGO_DYNDRV_EXTRA_OUTPUT").unwrap_or_default();
+    let script_output = reader.lines().map(|line| line.expect("Error reading line"));
+    let extra_output = extra_output.lines().map(str::to_owned);
+
+    // technically using a string here means we're limiting args,
+    // but cargo also forces args to be valid utf-8
+    for line in script_output.chain(extra_output) {
         println!("{}", line);
         let Some(rest) = line.strip_prefix("cargo:") else {
             continue;
