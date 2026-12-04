@@ -546,7 +546,14 @@ async fn main() -> eyre::Result<()> {
 
             add_long(&mut args, "crate-name", &unit.target.name.replace("-", "_"));
             add_long(&mut args, "edition", &unit.target.edition);
-            add_long(&mut args, "crate-type", crate_type);
+            // a test harness is an executable whatever the target's crate type;
+            // rustc builds it from `--test`, as cargo does, without `--crate-type`
+            let is_test = unit.mode == CompileMode::Test;
+            if is_test {
+                args.push_back("--test".into());
+            } else {
+                add_long(&mut args, "crate-type", crate_type);
+            }
 
             // like cargo, only local (path) packages report their lints; a newer
             // rustc must not turn a dependency's warnings into errors
@@ -556,6 +563,8 @@ async fn main() -> eyre::Result<()> {
 
             if unit.mode == CompileMode::Check {
                 add_long(&mut args, "emit", &"metadata");
+            } else if is_test {
+                add_long(&mut args, "emit", &"link");
             } else if unit.mode == CompileMode::Build {
                 if crate_type == "lib" || crate_type == "rlib" {
                     add_long(&mut args, "emit", &"metadata,link");
@@ -635,7 +644,8 @@ async fn main() -> eyre::Result<()> {
                     args.push_back("--extern".into());
                     args.push_back(
                         extern_declaration(
-                            crate_type,
+                            // a harness links its dependencies like a binary does
+                            if is_test { "bin" } else { crate_type },
                             &direct_dep.extern_crate_name,
                             &out,
                             dep_base_name,
