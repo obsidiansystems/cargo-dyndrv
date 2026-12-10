@@ -152,7 +152,13 @@ fn extern_declaration(
     dep_base_name: &str,
     dep: &Unit,
 ) -> eyre::Result<String> {
-    let dep_crate_type = &dep.target.crate_types[0];
+    let dep_crate_type = dep.target.crate_type().ok_or_else(|| {
+        eyre::eyre!(
+            "unit {} has unexpected crate types, {:?}",
+            dep.pkg_id,
+            dep.target.crate_types
+        )
+    })?;
     let needs_rlib = crate_type == "bin" || crate_type == "proc-macro";
     let extension = if dep_crate_type == "lib" || dep_crate_type == "rlib" {
         if needs_rlib { ".rlib" } else { ".rmeta" }
@@ -514,14 +520,13 @@ async fn main() -> eyre::Result<()> {
                 },
             )
         } else {
-            if unit.target.crate_types.len() != 1 {
+            let Some(crate_type) = unit.target.crate_type() else {
                 eyre::bail!(
                     "unit {} has unexpected crate types, {:?}",
                     unit.pkg_id,
                     unit.target.crate_types
                 );
-            }
-            let crate_type = &unit.target.crate_types[0];
+            };
 
             // nix derivation args start at argv[1], but we put rustc in here anyway.
             // It's easier to add the wrapper if needed
@@ -552,7 +557,7 @@ async fn main() -> eyre::Result<()> {
             if is_test {
                 args.push_back("--test".into());
             } else {
-                add_long(&mut args, "crate-type", crate_type);
+                add_long(&mut args, "crate-type", &crate_type);
             }
 
             // like cargo, only local (path) packages report their lints; a newer

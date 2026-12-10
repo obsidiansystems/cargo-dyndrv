@@ -30,6 +30,22 @@ pub struct Target {
     pub test: bool,
 }
 
+impl Target {
+    /// The one crate type we build this target as.
+    ///
+    /// A library may declare several, e.g. `["cdylib", "rlib"]` for one also
+    /// meant to be loaded from C or compiled to WebAssembly. Rust dependents
+    /// only ever link the `rlib`, so build just that; any other combination
+    /// is unsupported.
+    pub fn crate_type(&self) -> Option<&str> {
+        match self.crate_types.as_slice() {
+            [only] => Some(only),
+            several if several.iter().any(|t| t == "rlib") => Some("rlib"),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Hash, serde::Deserialize)]
 #[allow(unused)]
 pub struct Profile {
