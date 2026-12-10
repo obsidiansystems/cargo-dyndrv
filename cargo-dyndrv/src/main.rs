@@ -729,6 +729,13 @@ async fn main() -> eyre::Result<()> {
         drv_cache[unit_idx] = Some(UnitCache { drv_path, meta });
     }
 
+    // The outputs the derivation declares (`$outputs`, as nixpkgs' stdenv
+    // sets it). Building a whole workspace makes every member's targets
+    // roots, but only these may be submitted; the rest are still printed.
+    let declared_outputs: Option<BTreeSet<String>> = std::env::var("outputs")
+        .ok()
+        .map(|outputs| outputs.split_whitespace().map(str::to_owned).collect());
+
     for unit_idx in unit_graph.roots {
         let drv_path = &drv_cache[unit_idx].as_ref().unwrap().drv_path;
         println!("{}", store_dir.display(drv_path));
@@ -736,6 +743,12 @@ async fn main() -> eyre::Result<()> {
         if store::is_in_derivation() {
             // TODO: need more handling if there is both a lib and a bin of the same crate
             let name = unit_graph.units[unit_idx].target.name.as_str();
+            if declared_outputs
+                .as_ref()
+                .is_some_and(|declared| !declared.contains(&format!("{name}.drv")))
+            {
+                continue;
+            }
             store::submit_wrapper(&mut store, &store_dir, &tools.ln, name, drv_path).await?;
         }
     }
