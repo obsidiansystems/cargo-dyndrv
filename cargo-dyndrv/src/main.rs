@@ -601,7 +601,8 @@ async fn main() -> eyre::Result<()> {
             // Symbol names, on the other hand, are linked into the same binary,
             // so metadata is required to prevent linking conflicts.
             add_codegen(&mut args, "metadata", &format_args!("{:016x}", dep_hash));
-            let base_name = if crate_type == "lib" || crate_type == "proc-macro" {
+            let base_name = if crate_type == "lib" || crate_type == "rlib" || crate_type == "proc-macro"
+            {
                 // cargo uses rustc outputs to learn rmeta locations.
                 // we don't have that luxury, but the default path is documented.
                 Some(format!("lib{}", unit.target.name))
