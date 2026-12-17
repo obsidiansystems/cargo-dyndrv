@@ -573,7 +573,11 @@ async fn main() -> eyre::Result<()> {
             if is_test {
                 args.push_back("--test".into());
             } else {
-                add_long(&mut args, "crate-type", &crate_type);
+                // every type the target declares, in one compile as cargo does (a
+                // cdylib beside the rlib dependents link); `crate_type` is how they link
+                for crate_type in &unit.target.crate_types {
+                    add_long(&mut args, "crate-type", crate_type);
+                }
             }
 
             // like cargo, only local (path) packages report their lints; a newer
