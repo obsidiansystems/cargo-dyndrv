@@ -270,7 +270,9 @@ async fn main() -> eyre::Result<()> {
             .parent()
             .ok_or_eyre("unit does not have a source path")?;
 
-        let drv_name = crate_root.file_name().ok_or_eyre("empty path")?;
+        // The package, not its directory: a workspace member's directory can be
+        // called anything (`source` when the workspace is the unpacked tarball)
+        let drv_name = &format!("{}-{}", unit_meta.name, unit_meta.version);
 
         let src_path = store::add_to_store_nar(
             &mut store,
