@@ -104,3 +104,63 @@ impl Tools {
         BTreeMap::from([("RUSTC".into(), self.rustc.real_path.clone_bytes())])
     }
 }
+
+/// The store paths `text` mentions (`<store dir>/<hash>-<name>`, up to the
+/// next `/` or a character no store path name has) that exist here.
+pub fn store_paths_in(store_dir: &StoreDir, text: &str) -> Vec<StorePath> {
+    let prefix = format!("{}/", store_dir.to_path().display());
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(&prefix) {
+        let after = &rest[start + prefix.len()..];
+        let end = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || "+-._?=".contains(c)))
+            .unwrap_or(after.len());
+        if let Ok(path) = StorePath::from_base_path(&after[..end])
+            && Path::new(&format!("{}{}", prefix, &after[..end])).exists()
+        {
+            found.push(path);
+        }
+        rest = &after[end..];
+    }
+    found
+}
+
+/// Variables of this environment to set in every derivation as they are
+/// here (`CARGO_DYNDRV_PASS_ENV`, space-separated names), for what the tools
+/// read beyond their arguments (a compiler wrapper's flags), with the store
+/// paths their values mention as inputs.
+pub fn pass_env(store_dir: &StoreDir) -> (BTreeMap<Bytes, Bytes>, Vec<StorePath>) {
+    let names = std::env::var("CARGO_DYNDRV_PASS_ENV").unwrap_or_default();
+    let mut env = BTreeMap::new();
+    let mut inputs = Vec::new();
+    for name in names.split_whitespace() {
+        if let Ok(value) = std::env::var(name) {
+            inputs.extend(store_paths_in(store_dir, &value));
+            env.insert(Bytes::from(name.to_owned()), Bytes::from(value));
+        }
+    }
+    (env, inputs)
+}
+
+/// The flags cargo would give rustc from the environment
+/// (`CARGO_ENCODED_RUSTFLAGS`, else `RUSTFLAGS`), with the store paths they
+/// mention.
+pub fn env_rustflags(store_dir: &StoreDir) -> (Vec<String>, Vec<StorePath>) {
+    let flags: Vec<String> = if let Ok(encoded) = std::env::var("CARGO_ENCODED_RUSTFLAGS") {
+        encoded
+            .split('\x1f')
+            .filter(|f| !f.is_empty())
+            .map(str::to_owned)
+            .collect()
+    } else if let Ok(plain) = std::env::var("RUSTFLAGS") {
+        plain.split_whitespace().map(str::to_owned).collect()
+    } else {
+        Vec::new()
+    };
+    let inputs = flags
+        .iter()
+        .flat_map(|f| store_paths_in(store_dir, f))
+        .collect();
+    (flags, inputs)
+}

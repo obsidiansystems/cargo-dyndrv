@@ -256,6 +256,11 @@ async fn main() -> eyre::Result<()> {
     };
 
     let base_env = tools.base_environment();
+    let (pass_env, pass_inputs) = tools::pass_env(&store_dir);
+    let (rustflags, rustflags_inputs) = tools::env_rustflags(&store_dir);
+    // As in cargo: with `--target`, the flags are for the target's units only, not
+    // build scripts and proc macros; without, for all
+    let target_mode = unit_graph.units.iter().any(|u| u.platform.is_some());
 
     // TODO: find some way of caching this on disk for interactive builds
     let mut drv_cache: Vec<Option<UnitCache>> = vec![None; unit_graph.units.len()];
@@ -307,6 +312,9 @@ async fn main() -> eyre::Result<()> {
             SingleDerivedPath::Opaque(tools.rustc.store_path.clone()),
             SingleDerivedPath::Opaque(src_path.clone()),
         ]);
+        env.extend(pass_env.clone());
+        inputs.extend(pass_inputs.iter().cloned().map(SingleDerivedPath::Opaque));
+        let gets_rustflags = !target_mode || unit.platform.is_some();
 
         let (drv, meta) = if unit.mode == CompileMode::RunCustomBuild {
             // running build scripts always get HOST_CC/HOST_CXX, but if the target is local
@@ -482,8 +490,9 @@ async fn main() -> eyre::Result<()> {
             env.insert("NUM_JOBS".into(), "1".into());
             inputs.insert(SingleDerivedPath::Opaque(tools.rustdoc.store_path.clone()));
             env.insert("RUSTDOC".into(), tools.rustdoc.real_path.clone_bytes());
-            // cargo-dyndrv passes no RUSTFLAGS of its own
-            env.insert("CARGO_ENCODED_RUSTFLAGS".into(), "".into());
+            // what the units of the platform the script builds for get
+            let encoded = if gets_rustflags { rustflags.join("\x1f") } else { String::new() };
+            env.insert("CARGO_ENCODED_RUSTFLAGS".into(), encoded.into());
             if let Some(links) = &unit_meta.links {
                 env.insert("CARGO_MANIFEST_LINKS".into(), links.clone().into());
             }
@@ -685,6 +694,11 @@ async fn main() -> eyre::Result<()> {
 
             if let Some(ref target) = unit.platform {
                 add_long(&mut args, "target", target);
+            }
+
+            if gets_rustflags {
+                args.extend(rustflags.iter().map(|f| bytes::Bytes::from(f.clone())));
+                inputs.extend(rustflags_inputs.iter().cloned().map(SingleDerivedPath::Opaque));
             }
 
             {
