@@ -553,6 +553,11 @@ async fn main() -> eyre::Result<()> {
 
             add_long(&mut args, "crate-name", &unit.target.name.replace("-", "_"));
             add_long(&mut args, "edition", &unit.target.edition);
+            // Panic locations and debug info name the source; as the store path it
+            // would be a reference from the output to the whole crate source. Map
+            // it to `<name>-<version>`, as cargo's `trim-paths` does for dependencies
+            let remap = format!("{}={}", src_path.to_absolute_path(&store_dir).display(), drv_name);
+            add_long(&mut args, "remap-path-prefix", &remap);
             // a test harness is an executable whatever the target's crate type;
             // rustc builds it from `--test`, as cargo does, without `--crate-type`
             let is_test = unit.mode == CompileMode::Test;
