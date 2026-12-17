@@ -1,8 +1,6 @@
-use std::{
-    ffi::OsStr,
-    os::unix::{ffi::OsStrExt, process::CommandExt},
-    process::Command,
-};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+use std::process::Command;
 
 fn main() {
     let mut args = std::env::args_os();
@@ -11,7 +9,7 @@ fn main() {
     let mut env_files = Vec::new();
     loop {
         let name = args.next().expect("environment variable files before a --");
-        if name == OsStr::from_bytes(b"--") {
+        if name == "--" {
             break;
         }
         env_files.push(name);
@@ -32,5 +30,12 @@ fn main() {
         }
     }
 
+    #[cfg(unix)]
     panic!("{}: {}", command.exec(), "unable to execute");
+    // no exec elsewhere: run it and exit as it did
+    #[cfg(not(unix))]
+    {
+        let status = command.status().expect("unable to execute");
+        std::process::exit(status.code().unwrap_or(1));
+    }
 }

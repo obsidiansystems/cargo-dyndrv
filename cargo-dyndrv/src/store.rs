@@ -13,7 +13,7 @@ use harmonia_store_derivation::{
     placeholder::Placeholder,
 };
 use harmonia_store_path::{StoreDir, StorePath, StorePathName};
-use harmonia_store_remote::DaemonStore;
+use harmonia_store_remote::{DaemonStore, HandshakeDaemonStore as _};
 use harmonia_utils_hash::Algorithm::SHA256;
 use tokio::sync::Mutex;
 
@@ -36,6 +36,12 @@ pub fn is_in_derivation() -> bool {
 }
 
 pub fn daemon_path() -> PathBuf {
+    // Windows Nix: a Windows path is no unix:// URL, so the socket comes in its own variable
+    if std::env::var("NIX_REMOTE").as_deref() == Ok("daemon")
+        && let Some(path) = std::env::var_os("NIX_DAEMON_SOCKET_PATH")
+    {
+        return path.into();
+    }
     if let Ok(from_env) = std::env::var("NIX_REMOTE") {
         from_env
             .strip_prefix("unix://")
@@ -197,4 +203,77 @@ pub async fn target_env_drv<T: DaemonStore>(
     };
 
     add_drv_to_store(store, store_dir, drv, &name).await
+}
+
+#[cfg(unix)]
+pub type Client = harmonia_store_remote::DaemonClient<
+    tokio::net::unix::OwnedReadHalf,
+    tokio::net::unix::OwnedWriteHalf,
+>;
+
+/// The daemon (or, in a derivation, the builder's socket) at `daemon_path`.
+#[cfg(unix)]
+pub async fn connect(store_dir: &StoreDir) -> eyre::Result<Client> {
+    Ok(harmonia_store_remote::DaemonClientBuilder::new()
+        .set_store_dir(store_dir)
+        .build_unix(daemon_path())
+        .await?
+        .handshake()
+        .await?)
+}
+
+#[cfg(windows)]
+pub type Client = harmonia_store_remote::DaemonClient<
+    tokio::io::ReadHalf<tokio::io::DuplexStream>,
+    tokio::io::WriteHalf<tokio::io::DuplexStream>,
+>;
+
+/// The daemon (or, in a derivation, the builder's socket) at `daemon_path`.
+/// Neither std nor tokio opens an AF_UNIX socket on Windows: socket2 does,
+/// blocking, and two threads carry its bytes to and from an in-memory pipe
+/// the client reads and writes.
+#[cfg(windows)]
+pub async fn connect(store_dir: &StoreDir) -> eyre::Result<Client> {
+    use std::io::{Read as _, Write as _};
+
+    use socket2::{Domain, SockAddr, Socket, Type};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let path = daemon_path();
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+    socket
+        .connect(&SockAddr::unix(&path)?)
+        .wrap_err_with(|| format!("connecting to {}", path.display()))?;
+    let mut from_daemon = socket.try_clone()?;
+    let mut to_daemon = socket;
+
+    let (ours, theirs) = tokio::io::duplex(64 * 1024);
+    let (mut pipe_read, mut pipe_write) = tokio::io::split(theirs);
+    let handle = tokio::runtime::Handle::current();
+    let handle2 = handle.clone();
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 64 * 1024];
+        while let Ok(n) = from_daemon.read(&mut buf) {
+            if n == 0 || handle.block_on(pipe_write.write_all(&buf[..n])).is_err() {
+                break;
+            }
+        }
+        let _ = handle.block_on(pipe_write.shutdown());
+    });
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 64 * 1024];
+        while let Ok(n) = handle2.block_on(pipe_read.read(&mut buf)) {
+            if n == 0 || to_daemon.write_all(&buf[..n]).is_err() {
+                break;
+            }
+        }
+        let _ = to_daemon.shutdown(std::net::Shutdown::Write);
+    });
+
+    let (reader, writer) = tokio::io::split(ours);
+    Ok(harmonia_store_remote::DaemonClientBuilder::new()
+        .set_store_dir(store_dir)
+        .build(reader, writer)
+        .handshake()
+        .await?)
 }

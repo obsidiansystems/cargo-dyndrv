@@ -1,6 +1,5 @@
 use std::{
     collections::BTreeMap,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -53,9 +52,9 @@ impl Tool {
         })
     }
 
-    pub fn path_entry(&self) -> &[u8] {
+    pub fn path_entry(&self) -> Vec<u8> {
         // any binary in the nix store should have a parent, it cannot be `/`
-        self.real_path.parent().unwrap().as_os_str().as_bytes()
+        crate::util::path_bytes(self.real_path.parent().unwrap())
     }
 }
 
@@ -108,9 +107,16 @@ impl Tools {
 /// The store paths `text` mentions (`<store dir>/<hash>-<name>`, up to the
 /// next `/` or a character no store path name has) that exist here.
 pub fn store_paths_in(store_dir: &StoreDir, text: &str) -> Vec<StorePath> {
-    let prefix = format!("{}/", store_dir.to_path().display());
+    // as derivations spell paths (`/` for `\` on Windows)
+    let dir = crate::util::path_bytes(store_dir.to_path());
+    let prefix = format!("{}/", String::from_utf8_lossy(&dir));
+    let text = if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.to_owned()
+    };
     let mut found = Vec::new();
-    let mut rest = text;
+    let mut rest = text.as_str();
     while let Some(start) = rest.find(&prefix) {
         let after = &rest[start + prefix.len()..];
         let end = after

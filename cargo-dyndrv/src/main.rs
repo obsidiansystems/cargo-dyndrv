@@ -16,13 +16,12 @@ use harmonia_store_derivation::{
     placeholder::Placeholder,
 };
 use harmonia_store_path::{FromStoreDirStr, StoreDir, StorePath, StorePathName};
-use harmonia_store_remote::HandshakeDaemonStore as _;
 use harmonia_utils_hash::Algorithm::SHA256;
 
 use crate::{
     store::{OUTPUT_FLAGS, OUTPUT_OUT, PLATFORM},
     unit_graph::{CompileMode, Unit, UnitGraph},
-    util::{CloneBytes as _, IntoBytes as _},
+    util::{CloneBytes as _, IntoBytes as _, PATH_SEP},
 };
 
 mod store;
@@ -180,14 +179,12 @@ fn extern_declaration(
 async fn main() -> eyre::Result<()> {
     color_eyre::install()?;
 
-    // Someone might want a different one for some reason, idk how to get it
-    let store_dir = StoreDir::default();
-    let mut store = harmonia_store_remote::DaemonClientBuilder::new()
-        .set_store_dir(&store_dir)
-        .build_unix(store::daemon_path())
-        .await?
-        .handshake()
-        .await?;
+    // `NIX_STORE` as Nix sets it in a builder (Windows has no `/nix/store`)
+    let store_dir = match std::env::var("NIX_STORE") {
+        Ok(dir) => StoreDir::new(dir).map_err(|e| eyre::eyre!("NIX_STORE: {e}"))?,
+        Err(_) => StoreDir::default(),
+    };
+    let mut store = store::connect(&store_dir).await?;
 
     let tools = tools::Tools::find(&store_dir)?;
 
@@ -286,7 +283,7 @@ async fn main() -> eyre::Result<()> {
         )
         .await?;
 
-        let mut path: bytes::BytesMut = tools.rustc.path_entry().into();
+        let mut path = bytes::BytesMut::from(&tools.rustc.path_entry()[..]);
 
         let mut env = base_env.clone();
         add_metadata_env(&mut env, unit_meta);
@@ -326,8 +323,8 @@ async fn main() -> eyre::Result<()> {
             env.insert("HOST_CXX".into(), tools.host_cxx.real_path.clone_bytes());
 
             // some build scripts won't work if it can't find the CC in PATH
-            path.extend_from_slice(b":");
-            path.extend_from_slice(tools.host_cc.path_entry());
+            path.extend_from_slice(PATH_SEP);
+            path.extend_from_slice(&tools.host_cc.path_entry());
 
             // unit graph uses an empty platform to mean native
             if unit.platform.is_some() {
@@ -339,8 +336,8 @@ async fn main() -> eyre::Result<()> {
                 ));
                 env.insert("CC".into(), tools.target_cc.real_path.clone_bytes());
                 env.insert("CXX".into(), tools.target_cxx.real_path.clone_bytes());
-                path.extend_from_slice(b":");
-                path.extend_from_slice(tools.target_cc.path_entry());
+                path.extend_from_slice(PATH_SEP);
+                path.extend_from_slice(&tools.target_cc.path_entry());
             } else {
                 env.insert("CC".into(), tools.host_cc.real_path.clone_bytes());
                 env.insert("CXX".into(), tools.host_cxx.real_path.clone_bytes());
@@ -430,8 +427,8 @@ async fn main() -> eyre::Result<()> {
                 })?;
                 inputs.insert(SingleDerivedPath::Opaque(pkg_config.store_path.clone()));
                 env.insert("PKG_CONFIG".into(), pkg_config.real_path.clone_bytes());
-                path.extend_from_slice(b":");
-                path.extend_from_slice(pkg_config.path_entry());
+                path.extend_from_slice(PATH_SEP);
+                path.extend_from_slice(&pkg_config.path_entry());
 
                 let dirs = system_deps::search_path(&pkg_config_map, &modules);
                 for dir in &dirs {
@@ -440,7 +437,8 @@ async fn main() -> eyre::Result<()> {
                     inputs.insert(SingleDerivedPath::Opaque(store_path));
                 }
                 let joined: Vec<&str> = dirs.into_iter().collect();
-                env.insert("PKG_CONFIG_PATH".into(), joined.join(":").into());
+                let sep = if cfg!(windows) { ";" } else { ":" };
+                env.insert("PKG_CONFIG_PATH".into(), joined.join(sep).into());
             }
 
             if let Some(extern_config) = all_extern_config.get(&unit.pkg_id) {
@@ -456,7 +454,7 @@ async fn main() -> eyre::Result<()> {
                 }
 
                 for item in &extern_config.path {
-                    path.extend_from_slice(b":");
+                    path.extend_from_slice(PATH_SEP);
                     path.extend_from_slice(item.as_bytes());
                 }
 

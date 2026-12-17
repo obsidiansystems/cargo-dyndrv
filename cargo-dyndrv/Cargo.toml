@@ -7,15 +7,19 @@ edition = "2024"
 bytes = "1.12.1"
 cargo_metadata = "0.23.1"
 color-eyre = "0.6.5"
-harmonia-protocol = { git = "https://github.com/nix-community/harmonia.git", branch = "main" }
-harmonia-store-aterm = { git = "https://github.com/nix-community/harmonia.git", branch = "main" }
-harmonia-store-content-address = { git = "https://github.com/nix-community/harmonia.git", branch = "main" }
-harmonia-store-derivation = { git = "https://github.com/nix-community/harmonia.git", branch = "main" }
-harmonia-store-path = { git = "https://github.com/nix-community/harmonia.git", branch = "main" }
-harmonia-store-remote = { git = "https://github.com/nix-community/harmonia.git", branch = "main" }
-harmonia-utils-hash = { git = "https://github.com/nix-community/harmonia.git", branch = "main" }
+harmonia-protocol = { git = "https://github.com/obsidiansystems/harmonia.git", branch = "windows-client" }
+harmonia-store-aterm = { git = "https://github.com/obsidiansystems/harmonia.git", branch = "windows-client" }
+harmonia-store-content-address = { git = "https://github.com/obsidiansystems/harmonia.git", branch = "windows-client" }
+harmonia-store-derivation = { git = "https://github.com/obsidiansystems/harmonia.git", branch = "windows-client" }
+harmonia-store-path = { git = "https://github.com/obsidiansystems/harmonia.git", branch = "windows-client" }
+harmonia-store-remote = { git = "https://github.com/obsidiansystems/harmonia.git", branch = "windows-client" }
+harmonia-utils-hash = { git = "https://github.com/obsidiansystems/harmonia.git", branch = "windows-client" }
 nix-nar = "0.5.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-tokio = { version = "1.53.1", features = ["rt", "sync"] }
+tokio = { version = "1.53.1", features = ["rt", "sync", "io-util"] }
 which = "8.0.5"
+
+# the daemon's AF_UNIX socket, which std and tokio do not open on Windows
+[target.'cfg(windows)'.dependencies]
+socket2 = "0.6.5"
