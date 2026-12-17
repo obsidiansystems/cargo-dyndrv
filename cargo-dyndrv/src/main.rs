@@ -472,6 +472,8 @@ async fn main() -> eyre::Result<()> {
                 let feature_name = feature.to_uppercase().replace("-", "_");
                 env.insert(format!("CARGO_FEATURE_{}", feature_name).into(), "".into());
             }
+            // the same, as cargo also gives it (nushell's build script reads it)
+            env.insert("CARGO_CFG_FEATURE".into(), unit.features.join(",").into());
 
             env.insert("OPT_LEVEL".into(), unit.profile.opt_level.clone().into());
             // cargo only distinguishes the two built-in profiles here
