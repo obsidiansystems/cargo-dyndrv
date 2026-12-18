@@ -210,7 +210,7 @@ async fn main() -> eyre::Result<()> {
     // The unit graph doesn't give us everything we want,
     // but the remainder can come from the packages in `cargo metadata`
     // The package ids match the unit graph, so we can index on them
-    let (package_metadata, workspace_metadata): (HashMap<_, _>, _) = {
+    let (package_metadata, workspace_metadata, workspace_root): (HashMap<_, _>, _, _) = {
         let mut command = MetadataCommand::new();
         command.cargo_path(tools.cargo.real_path.clone());
         let mut idx = 1;
@@ -233,6 +233,7 @@ async fn main() -> eyre::Result<()> {
                 .map(|package| (package.id.repr.clone(), package))
                 .collect(),
             metadata.workspace_metadata,
+            metadata.workspace_root,
         )
     };
 
@@ -276,12 +277,28 @@ async fn main() -> eyre::Result<()> {
         // called anything (`source` when the workspace is the unpacked tarball)
         let drv_name = &format!("{}-{}", unit_meta.name, unit_meta.version);
 
-        let src_path = store::add_to_store_nar(
-            &mut store,
-            crate_root.to_path_buf().into(),
-            &format!("{}-src", drv_name),
-        )
-        .await?;
+        // A local package'"'"'s source is the workspace it is in: its crate may reach outside its
+        // directory (`#[path = "../../stdarch/..."]`, `include_str!`), as cargo lets it; a
+        // registry or vendored package'"'"'s directory is all of it
+        let in_workspace =
+            unit.pkg_id.starts_with("path+") && crate_root.starts_with(&workspace_root);
+        let (upload, upload_name, relative) = if in_workspace {
+            (
+                workspace_root.as_std_path(),
+                "workspace-src".to_string(),
+                crate_root.strip_prefix(&workspace_root)?.as_std_path(),
+            )
+        } else {
+            (crate_root.as_std_path(), format!("{}-src", drv_name), std::path::Path::new(""))
+        };
+        let src_path =
+            store::add_to_store_nar(&mut store, upload.to_path_buf(), &upload_name).await?;
+        let src_root = src_path.to_absolute_path(&store_dir);
+        let crate_dir = if relative.as_os_str().is_empty() {
+            src_root.clone()
+        } else {
+            src_root.join(relative)
+        };
 
         let mut path = bytes::BytesMut::from(&tools.rustc.path_entry()[..]);
 
@@ -290,10 +307,10 @@ async fn main() -> eyre::Result<()> {
 
         env.insert(
             "CARGO_MANIFEST_DIR".into(),
-            src_path.to_absolute_path(&store_dir).into_bytes(),
+            crate_dir.clone().into_bytes(),
         );
         env.insert("CARGO_MANIFEST_PATH".into(), {
-            let mut manifest = src_path.to_absolute_path(&store_dir);
+            let mut manifest = crate_dir.clone();
             manifest.push("Cargo.toml");
             manifest.into_bytes()
         });
@@ -403,7 +420,7 @@ async fn main() -> eyre::Result<()> {
             // build-wrap executable (running inside env-wrap)
             args.push(tools.build_wrap.real_path.clone_bytes());
             // cwd (directory for build.rs exeuction)
-            args.push(src_path.to_absolute_path(&store_dir).into_bytes());
+            args.push(crate_dir.clone().into_bytes());
             // links_key
             args.push(unit_meta.links.clone().unwrap_or_default().into());
             // flags_dir
@@ -549,7 +566,7 @@ async fn main() -> eyre::Result<()> {
                     .src_path
                     .strip_prefix(crate_root)
                     .wrap_err("internal: crate main is not in crate root???")?;
-                let mut path = src_path.to_absolute_path(&store_dir);
+                let mut path = crate_dir.clone();
                 path.push(crate_relative);
                 args.push_back(path.into_bytes())
             }
@@ -565,7 +582,12 @@ async fn main() -> eyre::Result<()> {
             // Panic locations and debug info name the source; as the store path it
             // would be a reference from the output to the whole crate source. Map
             // it to `<name>-<version>`, as cargo's `trim-paths` does for dependencies
-            let remap = format!("{}={}", src_path.to_absolute_path(&store_dir).display(), drv_name);
+            // the workspace first: rustc takes the last of several matching prefixes
+            if in_workspace {
+                let remap = format!("{}=workspace", src_root.display());
+                add_long(&mut args, "remap-path-prefix", &remap);
+            }
+            let remap = format!("{}={}", crate_dir.display(), drv_name);
             add_long(&mut args, "remap-path-prefix", &remap);
             // a test harness is an executable whatever the target's crate type;
             // rustc builds it from `--test`, as cargo does, without `--crate-type`
