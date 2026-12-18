@@ -771,11 +771,6 @@ async fn main() -> eyre::Result<()> {
                 add_long(&mut args, "target", target);
             }
 
-            if gets_rustflags {
-                args.extend(rustflags.iter().map(|f| bytes::Bytes::from(f.clone())));
-                inputs.extend(rustflags_inputs.iter().cloned().map(SingleDerivedPath::Opaque));
-            }
-
             {
                 // rustc doesn't respect CC environment variable
                 // unix-like platforms use cc as linker
@@ -788,6 +783,11 @@ async fn main() -> eyre::Result<()> {
 
                 inputs.insert(SingleDerivedPath::Opaque(cc.store_path.clone()));
                 add_codegen(&mut args, "linker", &cc.real_path.display());
+            }
+            // after the linker, as cargo puts them last: `-C linker` among them wins
+            if gets_rustflags {
+                args.extend(rustflags.iter().map(|f| bytes::Bytes::from(f.clone())));
+                inputs.extend(rustflags_inputs.iter().cloned().map(SingleDerivedPath::Opaque));
             }
             // internal to rustc, but required
             if crate_type == "proc-macro" {
