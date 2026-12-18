@@ -158,19 +158,22 @@ fn extern_declaration(
             dep.target.crate_types
         )
     })?;
-    let extension = if dep_crate_type == "lib" || dep_crate_type == "rlib" {
-        if needs_rlib { ".rlib" } else { ".rmeta" }
+    let file = if dep_crate_type == "lib" || dep_crate_type == "rlib" {
+        format!("{dep_base_name}{}", if needs_rlib { ".rlib" } else { ".rmeta" })
     } else if dep_crate_type == "dylib" || dep_crate_type == "proc-macro" {
-        ".so"
+        // a shared library as this platform names it (`foo.dll`, `libfoo.so`): proc
+        // macros are for the build machine, and dylibs are only built natively
+        let crate_name = dep_base_name.strip_prefix("lib").unwrap_or(dep_base_name);
+        let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+        format!("{prefix}{crate_name}{suffix}")
     } else {
-        ""
+        dep_base_name.to_owned()
     };
     Ok(format!(
-        "{}={}/{}{}",
+        "{}={}/{}",
         extern_crate_name,
         out_path.to_str().wrap_err("path not valid utf-8")?,
-        dep_base_name,
-        extension,
+        file,
     ))
 }
 
