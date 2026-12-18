@@ -642,13 +642,21 @@ async fn main() -> eyre::Result<()> {
                 || unit.target.crate_types.iter().any(|t| {
                     ["bin", "cdylib", "dylib", "staticlib"].contains(&t.as_str())
                 });
-            if linked {
+            // as cargo's `can_lto`: every type must be one rustc runs LTO for (a library that is
+            // also an rlib or dylib gets none)
+            let can_lto = is_test
+                || unit.target.crate_types.iter().all(|t| {
+                    ["bin", "cdylib", "staticlib"].contains(&t.as_str())
+                });
+            if can_lto {
                 match unit.profile.lto.as_str() {
                     "true" | "fat" => args.push_back("-Clto".into()),
                     "thin" => add_codegen(&mut args, "lto", &"thin"),
                     "off" => add_codegen(&mut args, "lto", &"off"),
                     _ => {}
                 }
+            }
+            if linked {
                 let strip = unit.profile.strip.as_ref().and_then(|s| {
                     s.pointer("/resolved/Named").and_then(|n| n.as_str())
                 });
