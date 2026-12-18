@@ -198,7 +198,11 @@ pub async fn target_env_drv<T: DaemonStore>(
                 .render()
                 .clone_bytes(),
         ]),
-        env: BTreeMap::new(),
+        // cargo asks rustc with its own environment: `RUSTC_BOOTSTRAP` adds the unstable cfgs
+        // (`target_has_reliable_f16`), which compiler-builtins' build script reads
+        env: std::env::var("RUSTC_BOOTSTRAP")
+            .map(|v| BTreeMap::from([("RUSTC_BOOTSTRAP".into(), v.into())]))
+            .unwrap_or_default(),
         structured_attrs: None,
     };
 
