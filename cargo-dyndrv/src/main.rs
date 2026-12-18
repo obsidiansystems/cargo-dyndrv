@@ -145,7 +145,7 @@ fn add_metadata_env(
 }
 
 fn extern_declaration(
-    crate_type: &str,
+    needs_rlib: bool,
     extern_crate_name: &str,
     out_path: &Path,
     dep_base_name: &str,
@@ -158,7 +158,6 @@ fn extern_declaration(
             dep.target.crate_types
         )
     })?;
-    let needs_rlib = crate_type == "bin" || crate_type == "proc-macro";
     let extension = if dep_crate_type == "lib" || dep_crate_type == "rlib" {
         if needs_rlib { ".rlib" } else { ".rmeta" }
     } else if dep_crate_type == "dylib" || dep_crate_type == "proc-macro" {
@@ -727,8 +726,12 @@ async fn main() -> eyre::Result<()> {
                     args.push_back("--extern".into());
                     args.push_back(
                         extern_declaration(
-                            // a harness links its dependencies like a binary does
-                            if is_test { "bin" } else { crate_type },
+                            // what links (a harness too) needs the code, not the metadata
+                            is_test
+                                || unit.target.crate_types.iter().any(|t| {
+                                    ["bin", "proc-macro", "dylib", "cdylib", "staticlib"]
+                                        .contains(&t.as_str())
+                                }),
                             &direct_dep.extern_crate_name,
                             &out,
                             dep_base_name,
