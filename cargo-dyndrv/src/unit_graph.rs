@@ -53,7 +53,7 @@ pub struct Profile {
     pub opt_level: String,
     pub lto: String,
     pub codegen_backend: Option<String>,
-    pub codgen_units: Option<u32>,
+    pub codegen_units: Option<u32>,
     pub debuginfo: u32,
     pub split_debuginfo: Option<String>,
     pub debug_assertions: bool,
@@ -61,7 +61,12 @@ pub struct Profile {
     pub rpath: bool,
     pub incremental: bool,
     pub panic: String,
-    // TODO: Strip
+    /// `{"resolved": {"Named": "symbols"}}` and the like
+    #[serde(default)]
+    pub strip: Option<serde_json::Value>,
+    /// `profile-rustflags`
+    #[serde(default)]
+    pub rustflags: Vec<String>,
 }
 
 #[derive(Debug, Hash, serde::Deserialize)]

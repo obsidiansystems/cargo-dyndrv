@@ -602,7 +602,42 @@ async fn main() -> eyre::Result<()> {
 
             add_codegen(&mut args, "opt-level", &unit.profile.opt_level);
 
-            // TODO: embed-bitcode, lto
+            if let Some(units) = unit.profile.codegen_units {
+                add_codegen(&mut args, "codegen-units", &units);
+            }
+            let on_off = |b: bool| if b { "on" } else { "off" };
+            add_codegen(&mut args, "debug-assertions", &on_off(unit.profile.debug_assertions));
+            add_codegen(&mut args, "overflow-checks", &on_off(unit.profile.overflow_checks));
+            // as cargo: a test harness unwinds whatever the profile says
+            if unit.profile.panic != "unwind" && !is_test {
+                add_codegen(&mut args, "panic", &unit.profile.panic);
+            }
+            // LTO and stripping where something is linked; dependencies keep rustc's
+            // default of embedding bitcode, which LTO reads
+            let linked = is_test
+                || unit.target.crate_types.iter().any(|t| {
+                    ["bin", "cdylib", "dylib", "staticlib"].contains(&t.as_str())
+                });
+            if linked {
+                match unit.profile.lto.as_str() {
+                    "true" | "fat" => args.push_back("-Clto".into()),
+                    "thin" => add_codegen(&mut args, "lto", &"thin"),
+                    "off" => add_codegen(&mut args, "lto", &"off"),
+                    _ => {}
+                }
+                let strip = unit.profile.strip.as_ref().and_then(|s| {
+                    s.pointer("/resolved/Named").and_then(|n| n.as_str())
+                });
+                if let Some(strip) = strip
+                    && strip != "none"
+                {
+                    add_codegen(&mut args, "strip", &strip);
+                }
+            }
+            for flag in &unit.profile.rustflags {
+                args.push_back(flag.clone().into());
+            }
+            // TODO: embed-bitcode
             // TODO: check-cfg
             // TODO: improve hash calculation
             let dep_hash = {
