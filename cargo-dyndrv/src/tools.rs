@@ -100,7 +100,13 @@ impl Tools {
     }
 
     pub fn base_environment(&self) -> BTreeMap<Bytes, Bytes> {
-        BTreeMap::from([("RUSTC".into(), self.rustc.real_path.clone_bytes())])
+        let mut env = BTreeMap::from([("RUSTC".into(), self.rustc.real_path.clone_bytes())]);
+        // rustc inherits it from cargo's environment, which is how a stable rustc builds
+        // the standard library (`-Zbuild-std`)
+        if let Ok(value) = std::env::var("RUSTC_BOOTSTRAP") {
+            env.insert("RUSTC_BOOTSTRAP".into(), value.into());
+        }
+        env
     }
 }
 
